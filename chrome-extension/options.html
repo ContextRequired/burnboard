@@ -1,0 +1,233 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>LinkedIn Voice Commenter – Settings</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background: #f3f2ef;
+      color: #1d2226;
+      min-height: 100vh;
+      padding: 40px 20px;
+    }
+
+    .container {
+      max-width: 640px;
+      margin: 0 auto;
+      background: white;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+      padding: 32px;
+    }
+
+    h1 {
+      font-size: 24px;
+      font-weight: 700;
+      margin-bottom: 8px;
+      color: #0a66c2;
+    }
+
+    .subtitle {
+      color: #666;
+      margin-bottom: 28px;
+      font-size: 14px;
+    }
+
+    .section {
+      margin-bottom: 24px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid #e8e8e8;
+    }
+
+    .section:last-child {
+      border-bottom: none;
+      margin-bottom: 0;
+    }
+
+    .section h2 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 12px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .section h2 .badge {
+      font-size: 10px;
+      background: #e74c3c;
+      color: white;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-weight: 500;
+    }
+
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 6px;
+      color: #444;
+    }
+
+    .help-text {
+      font-size: 12px;
+      color: #888;
+      margin-bottom: 8px;
+    }
+
+    input[type="text"],
+    input[type="password"],
+    input[type="url"],
+    textarea,
+    select {
+      width: 100%;
+      padding: 10px 12px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 14px;
+      font-family: inherit;
+      transition: border-color 0.2s;
+    }
+
+    input:focus, textarea:focus, select:focus {
+      outline: none;
+      border-color: #0a66c2;
+      box-shadow: 0 0 0 3px rgba(10,102,194,0.1);
+    }
+
+    textarea { resize: vertical; min-height: 80px; }
+
+    .field { margin-bottom: 16px; }
+
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.2s;
+    }
+
+    .btn-primary {
+      background: #0a66c2;
+      color: white;
+    }
+    .btn-primary:hover { background: #004182; }
+
+    .btn-secondary {
+      background: #e8e8e8;
+      color: #333;
+    }
+    .btn-secondary:hover { background: #ddd; }
+
+    .btn-row {
+      display: flex;
+      gap: 12px;
+      margin-top: 8px;
+    }
+
+    .status {
+      margin-top: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      display: none;
+    }
+
+    .status.success {
+      display: block;
+      background: #d4edda;
+      color: #155724;
+    }
+
+    .status.error {
+      display: block;
+      background: #f8d7da;
+      color: #721c24;
+    }
+
+    .status.info {
+      display: block;
+      background: #d1ecf1;
+      color: #0c5460;
+    }
+
+    .substack-status {
+      margin-top: 8px;
+      font-size: 12px;
+      color: #666;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>LinkedIn Voice Commenter</h1>
+    <p class="subtitle">Configure your settings to start generating authentic LinkedIn comments in your voice.</p>
+
+    <div class="section">
+      <h2>Claude API Key <span class="badge">Required</span></h2>
+      <div class="field">
+        <label for="apiKey">API Key</label>
+        <p class="help-text">Get your key from <a href="https://console.anthropic.com/settings/keys" target="_blank">console.anthropic.com</a></p>
+        <input type="password" id="apiKey" placeholder="sk-ant-api03-..." />
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Your Substack</h2>
+      <div class="field">
+        <label for="substackUrl">Substack URL</label>
+        <p class="help-text">Your Substack homepage URL. We'll fetch your recent posts to learn your writing voice.</p>
+        <input type="url" id="substackUrl" placeholder="https://yourname.substack.com" />
+        <div class="btn-row">
+          <button class="btn btn-secondary" id="fetchSubstack">Fetch Articles</button>
+        </div>
+        <div class="substack-status" id="substackStatus"></div>
+      </div>
+    </div>
+
+    <div class="section">
+      <h2>Your Voice &amp; Style</h2>
+      <div class="field">
+        <label for="voiceNotes">Voice Description</label>
+        <p class="help-text">Describe your writing style, tone, and personality. E.g., "Direct and data-driven. I use analogies from sports. Slightly irreverent humor."</p>
+        <textarea id="voiceNotes" rows="3" placeholder="Describe your writing voice..."></textarea>
+      </div>
+
+      <div class="field">
+        <label for="commentStyle">Comment Style</label>
+        <select id="commentStyle">
+          <option value="thoughtful">Thoughtful & Substantive</option>
+          <option value="contrarian">Respectfully Contrarian</option>
+          <option value="storytelling">Storytelling / Anecdotal</option>
+          <option value="analytical">Analytical & Data-Driven</option>
+          <option value="supportive">Supportive & Encouraging</option>
+          <option value="concise">Short & Punchy</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label for="topicsOfInterest">Topics of Interest / Expertise</label>
+        <p class="help-text">Comma-separated topics you want to prioritize commenting on.</p>
+        <input type="text" id="topicsOfInterest" placeholder="e.g., AI, startups, product management, leadership" />
+      </div>
+    </div>
+
+    <div class="btn-row">
+      <button class="btn btn-primary" id="saveBtn">Save Settings</button>
+    </div>
+
+    <div class="status" id="saveStatus"></div>
+  </div>
+
+  <script src="options.js"></script>
+</body>
+</html>
