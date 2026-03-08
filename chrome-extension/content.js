@@ -108,6 +108,24 @@
       'button[aria-label*="Comment"], button.comment-button'
     );
 
+    // Follower / connection count (sometimes visible in headline)
+    const followerEl = el.querySelector(
+      ".update-components-actor__supplementary-actor-info, .update-components-actor__sub-description"
+    );
+    const followerText = followerEl ? followerEl.textContent.trim() : "";
+    const authorFollowers = parseFollowerCount(followerText);
+
+    // Whether this was a promoted/suggested post (indicates broader reach)
+    const isSuggested =
+      !!el.querySelector(".feed-shared-actor__sub-description--suggested") ||
+      followerText.toLowerCase().includes("suggested");
+
+    // Engagement velocity: ratio of engagement to post age
+    const engagementVelocity = computeEngagementVelocity(
+      likes + comments * 2 + reposts * 3,
+      timestamp
+    );
+
     return {
       id: postId || `post-${Date.now()}-${Math.random().toString(36).slice(2)}`,
       authorName,
@@ -118,6 +136,9 @@
       comments,
       reposts,
       timestamp,
+      authorFollowers,
+      isSuggested,
+      engagementVelocity,
       element: el,
       commentButton,
     };
@@ -131,6 +152,36 @@
     if (text.includes("M") || text.includes("m"))
       return Math.round(parseFloat(text) * 1000000);
     return parseInt(text, 10) || 0;
+  }
+
+  function parseFollowerCount(text) {
+    if (!text) return 0;
+    const match = text.match(/([\d,.]+)\s*[KkMm]?\s*(follower|connection)/i);
+    if (!match) return 0;
+    return parseEngagementCount(match[1] + (text.match(/[KkMm](?=\s*(follower|connection))/)?.[0] || ""));
+  }
+
+  function computeEngagementVelocity(totalEngagement, timestamp) {
+    // Estimate hours since posting from timestamp string
+    let hours = 48; // default fallback
+    if (!timestamp) return totalEngagement / hours;
+
+    const ts = timestamp.toLowerCase();
+    if (ts.includes("now") || ts.includes("just")) hours = 0.1;
+    else if (ts.includes("min")) {
+      const m = parseInt(ts) || 30;
+      hours = m / 60;
+    } else if (ts.includes("h")) {
+      hours = parseInt(ts) || 1;
+    } else if (ts.includes("d")) {
+      hours = (parseInt(ts) || 1) * 24;
+    } else if (ts.includes("w")) {
+      hours = (parseInt(ts) || 1) * 168;
+    } else if (ts.includes("mo")) {
+      hours = (parseInt(ts) || 1) * 720;
+    }
+
+    return hours > 0 ? totalEngagement / hours : totalEngagement * 10;
   }
 
   // ---- Post Scoring ----
@@ -182,6 +233,54 @@
         break;
       }
     }
+
+    return Math.max(0, Math.round(score));
+  }
+
+  // ---- Trending / Growth Scoring ----
+
+  function trendingScore(post) {
+    let score = 0;
+
+    // Engagement velocity is the primary signal for trending
+    score += Math.min(post.engagementVelocity || 0, 200) * 0.5;
+
+    // High absolute engagement = large audience exposure
+    score += Math.min(post.likes, 1000) * 0.1;
+    score += Math.min(post.comments, 300) * 0.3;
+    score += Math.min(post.reposts, 200) * 0.2;
+
+    // Author with large following = more eyeballs on your comment
+    if (post.authorFollowers > 50000) score += 30;
+    else if (post.authorFollowers > 10000) score += 20;
+    else if (post.authorFollowers > 5000) score += 10;
+
+    // Suggested posts have algorithmic boost — riding that wave helps
+    if (post.isSuggested) score += 15;
+
+    // Strong recency bonus — commenting early on trending posts is key
+    const ts = (post.timestamp || "").toLowerCase();
+    if (ts.includes("now") || ts.includes("min") || ts.includes("just"))
+      score += 30;
+    else if (ts.includes("h")) {
+      const h = parseInt(ts) || 1;
+      if (h <= 2) score += 25;
+      else if (h <= 6) score += 15;
+      else if (h <= 12) score += 8;
+    }
+
+    // Early viral detection: high engagement in short time
+    if (post.engagementVelocity > 50) score += 20;
+    if (post.engagementVelocity > 100) score += 15;
+
+    // Posts with many comments already = harder to stand out
+    if (post.comments > 100) score -= 10;
+    if (post.comments > 300) score -= 15;
+
+    // Bonus for discussion-worthy posts (questions, opinions)
+    if (post.postText.includes("?")) score += 8;
+    const wordCount = post.postText.split(/\s+/).length;
+    if (wordCount > 50 && wordCount < 300) score += 5;
 
     return Math.max(0, Math.round(score));
   }
@@ -294,7 +393,11 @@
   function scanAndScore() {
     const posts = extractPosts();
     return posts
-      .map((p) => ({ ...p, score: scorePost(p) }))
+      .map((p) => ({
+        ...p,
+        score: scorePost(p),
+        trendingScore: trendingScore(p),
+      }))
       .sort((a, b) => b.score - a.score);
   }
 

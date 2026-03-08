@@ -1,15 +1,42 @@
 // LinkedIn Voice Commenter – Side Panel
 
 let posts = [];
+let trendingPosts = [];
 let drafts = {}; // postId -> draft text
 let generatingFor = null;
+let activeTab = "feed";
 
 // ---- Init ----
 
 document.getElementById("scanBtn").addEventListener("click", scanFeed);
-document.getElementById("rankBtn").addEventListener("click", rankWithAI);
+document.getElementById("rankBtn").addEventListener("click", () => {
+  if (activeTab === "trending") {
+    analyzeGrowth();
+  } else {
+    rankWithAI();
+  }
+});
 document.getElementById("settingsBtn").addEventListener("click", () => {
   chrome.runtime.openOptionsPage();
+});
+
+// Tab switching
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    activeTab = btn.dataset.tab;
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+    btn.classList.add("active");
+    document.querySelectorAll(".tab-content").forEach((t) => t.classList.remove("active"));
+    document.getElementById(activeTab === "feed" ? "feedTab" : "trendingTab").classList.add("active");
+
+    // Update the AI Rank button label based on tab
+    document.getElementById("rankBtn").textContent =
+      activeTab === "trending" ? "Growth AI" : "AI Rank";
+
+    if (activeTab === "trending" && trendingPosts.length === 0 && posts.length > 0) {
+      loadTrending();
+    }
+  });
 });
 
 // Load existing posts from background
@@ -30,6 +57,10 @@ chrome.runtime.onMessage.addListener((msg) => {
       .sort((a, b) => (b.score || 0) - (a.score || 0))
       .slice(0, 50);
     renderPosts();
+    // Also refresh trending view if it has posts
+    if (trendingPosts.length > 0) {
+      loadTrending();
+    }
   }
 });
 
@@ -124,6 +155,183 @@ function discardDraft(postId) {
 function regenerateDraft(postId) {
   delete drafts[postId];
   generateDraft(postId);
+}
+
+// ---- Trending ----
+
+function loadTrending() {
+  chrome.runtime.sendMessage({ type: "GET_TRENDING" }, (response) => {
+    if (response?.posts?.length > 0) {
+      trendingPosts = response.posts;
+      renderTrending();
+    }
+  });
+}
+
+function analyzeGrowth() {
+  if (posts.length === 0) {
+    showToast("Scan posts first");
+    return;
+  }
+  showToast("Analyzing growth potential with AI...");
+  chrome.runtime.sendMessage({ type: "ANALYZE_TRENDING" }, (response) => {
+    if (response?.posts) {
+      trendingPosts = response.posts;
+      renderTrending();
+      showToast("Posts ranked by follower-growth potential!");
+    } else if (response?.error) {
+      showToast(`Error: ${response.error}`);
+    }
+  });
+}
+
+function generateGrowthDraft(postId) {
+  const post = trendingPosts.find((p) => p.id === postId);
+  if (!post) return;
+
+  generatingFor = postId;
+  renderTrending();
+
+  chrome.runtime.sendMessage(
+    { type: "GENERATE_GROWTH_COMMENT", post },
+    (response) => {
+      generatingFor = null;
+      if (response?.comment) {
+        drafts[postId] = response.comment;
+        renderTrending();
+        updateDraftCount();
+      } else if (response?.error) {
+        showToast(`Error: ${response.error}`);
+        renderTrending();
+      }
+    }
+  );
+}
+
+function renderTrending() {
+  const listEl = document.getElementById("trendingList");
+  const emptyEl = document.getElementById("trendingEmptyState");
+
+  if (trendingPosts.length === 0) {
+    emptyEl.style.display = "block";
+    listEl.style.display = "none";
+    return;
+  }
+
+  emptyEl.style.display = "none";
+  listEl.style.display = "block";
+
+  listEl.innerHTML = trendingPosts
+    .slice(0, 20)
+    .map((post, i) => renderTrendingCard(post, i))
+    .join("");
+
+  // Bind events
+  listEl.querySelectorAll("[data-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const action = btn.dataset.action;
+      const postId = btn.dataset.postId;
+      if (action === "growth-generate") generateGrowthDraft(postId);
+      if (action === "post") postComment(postId);
+      if (action === "highlight") highlightPost(postId);
+      if (action === "discard") {
+        discardDraft(postId);
+        renderTrending();
+      }
+      if (action === "regenerate-growth") {
+        delete drafts[postId];
+        generateGrowthDraft(postId);
+      }
+    });
+  });
+
+  // Bind textarea changes
+  listEl.querySelectorAll(".draft-textarea").forEach((textarea) => {
+    textarea.addEventListener("input", () => {
+      drafts[textarea.dataset.postId] = textarea.value;
+    });
+  });
+}
+
+function renderTrendingCard(post, rank) {
+  const isGenerating = generatingFor === post.id;
+  const hasDraft = drafts[post.id];
+
+  // Velocity bar width (cap at 100%)
+  const velocityPct = Math.min((post.engagementVelocity || 0) / 100 * 100, 100);
+
+  return `
+    <div class="post-card">
+      <div class="post-card-header">
+        <div>
+          <div class="post-author">
+            ${rank < 3 ? '<span class="trending-badge">TRENDING</span> ' : ""}
+            ${escapeHtml(post.authorName)}
+          </div>
+          ${post.authorHeadline ? `<div class="post-headline">${escapeHtml(post.authorHeadline)}</div>` : ""}
+        </div>
+        ${post.growthScore ? `<div class="growth-score">${post.growthScore}/10</div>` : `<div class="post-score score-medium">${Math.round(post.trendingScore || 0)}</div>`}
+      </div>
+
+      <div class="velocity-bar">
+        <span>Velocity</span>
+        <div class="velocity-bar-track">
+          <div class="velocity-bar-fill" style="width:${velocityPct}%"></div>
+        </div>
+        <span>${Math.round(post.engagementVelocity || 0)}/hr</span>
+      </div>
+
+      <div class="post-preview">${escapeHtml(post.postText)}</div>
+
+      <div class="post-engagement">
+        <span>${post.likes || 0} likes</span>
+        <span>${post.comments || 0} comments</span>
+        <span>${post.reposts || 0} reposts</span>
+        ${post.authorFollowers ? `<span>~${formatFollowers(post.authorFollowers)} followers</span>` : ""}
+      </div>
+
+      ${post.growthReason ? `
+        <div class="growth-insight">
+          <strong>Growth insight</strong>
+          ${escapeHtml(post.growthReason)}
+        </div>
+      ` : ""}
+
+      ${post.growthAngle ? `
+        <div class="growth-insight">
+          <strong>Best angle</strong>
+          ${escapeHtml(post.growthAngle)}
+        </div>
+      ` : ""}
+
+      ${isGenerating ? `<div class="loading"><div class="spinner"></div>Generating growth-optimized comment...</div>` : ""}
+
+      ${hasDraft ? `
+        <div class="draft-section">
+          <div class="draft-label">Your Growth Comment</div>
+          <textarea class="draft-textarea" data-post-id="${post.id}">${escapeHtml(drafts[post.id])}</textarea>
+          <div class="draft-actions">
+            <button class="draft-btn draft-btn-primary" data-action="post" data-post-id="${post.id}">Insert &amp; Post</button>
+            <button class="draft-btn draft-btn-secondary" data-action="regenerate-growth" data-post-id="${post.id}">Regenerate</button>
+            <button class="draft-btn draft-btn-danger" data-action="discard" data-post-id="${post.id}">Discard</button>
+          </div>
+        </div>
+      ` : ""}
+
+      ${!hasDraft && !isGenerating ? `
+        <div class="post-actions">
+          <button class="post-action-btn" data-action="growth-generate" data-post-id="${post.id}">Growth Comment</button>
+          <button class="post-action-btn secondary" data-action="highlight" data-post-id="${post.id}">View Post</button>
+        </div>
+      ` : ""}
+    </div>
+  `;
+}
+
+function formatFollowers(count) {
+  if (count >= 1000000) return (count / 1000000).toFixed(1) + "M";
+  if (count >= 1000) return (count / 1000).toFixed(1) + "K";
+  return count.toString();
 }
 
 // ---- Rendering ----

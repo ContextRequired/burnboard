@@ -243,6 +243,175 @@ Return ONLY a JSON array of objects with "index" and "relevance" (1-10) fields. 
   }
 }
 
+// ---- Trending / Growth Analysis ----
+
+async function analyzeTrendingForGrowth(posts, settings) {
+  const apiKey = settings.apiKey;
+  if (!apiKey) return posts;
+
+  const voice = buildVoiceProfile(settings);
+
+  // Sort by trendingScore and pick top candidates
+  const candidates = [...posts]
+    .sort((a, b) => (b.trendingScore || 0) - (a.trendingScore || 0))
+    .slice(0, 15);
+
+  const postsForEval = candidates.map((p, i) => ({
+    index: i,
+    author: p.authorName,
+    headline: p.authorHeadline || "",
+    text: (p.postText || "").slice(0, 400),
+    likes: p.likes,
+    comments: p.comments,
+    reposts: p.reposts,
+    velocity: Math.round(p.engagementVelocity || 0),
+    followers: p.authorFollowers || 0,
+    timestamp: p.timestamp,
+    trendingScore: p.trendingScore,
+  }));
+
+  const systemPrompt = `You are a LinkedIn growth strategist. Evaluate posts for follower-growth potential if the user comments on them.
+
+${voice}
+
+For each post, provide:
+- "growthScore" (1-10): How much commenting on this post could grow the user's follower count
+- "reason" (1 sentence): Why this post is good or bad for growth
+- "angle" (1 sentence): The best angle for a comment that would attract followers
+
+Factors to consider:
+- Author's reach and influence (follower count, headline/title)
+- Whether the topic aligns with the user's expertise (so the comment showcases authority)
+- Engagement velocity (trending posts get more eyes)
+- Comment count (sweet spot: enough engagement to be visible, not so many that the comment gets buried)
+- Whether the post's audience overlaps with the user's target audience
+- Controversial or discussion-heavy posts offer more visibility for strong takes
+
+Return ONLY a JSON array of objects with "index", "growthScore", "reason", and "angle" fields.`;
+
+  try {
+    const response = await fetch(CLAUDE_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 1000,
+        system: systemPrompt,
+        messages: [
+          {
+            role: "user",
+            content: `Evaluate these LinkedIn posts for follower-growth potential:\n${JSON.stringify(postsForEval)}`,
+          },
+        ],
+      }),
+    });
+
+    if (!response.ok) return candidates;
+
+    const data = await response.json();
+    const text = data.content?.[0]?.text || "";
+
+    // Extract JSON from response (handle possible markdown wrapping)
+    const jsonMatch = text.match(/\[[\s\S]*\]/);
+    if (!jsonMatch) return candidates;
+    const ratings = JSON.parse(jsonMatch[0]);
+
+    for (const rating of ratings) {
+      if (candidates[rating.index]) {
+        candidates[rating.index].growthScore = rating.growthScore || 5;
+        candidates[rating.index].growthReason = rating.reason || "";
+        candidates[rating.index].growthAngle = rating.angle || "";
+        // Blend trending score with AI growth score
+        candidates[rating.index].trendingScore =
+          (candidates[rating.index].trendingScore || 0) * 0.4 +
+          (rating.growthScore || 5) * 10 * 0.6;
+      }
+    }
+
+    return candidates.sort(
+      (a, b) => (b.trendingScore || 0) - (a.trendingScore || 0)
+    );
+  } catch (e) {
+    console.error("[LVC] Trending analysis error:", e);
+    return candidates;
+  }
+}
+
+async function generateGrowthComment(post, settings) {
+  const apiKey = settings.apiKey;
+  if (!apiKey) {
+    return { error: "No API key configured." };
+  }
+
+  const voice = buildVoiceProfile(settings);
+
+  const systemPrompt = `You are a LinkedIn commenting assistant optimized for follower GROWTH. Your job is to draft a comment that:
+1. Sounds authentically like the user
+2. Maximizes the chance of attracting new followers to the user's profile
+
+${voice}
+
+Growth-optimized comment rules:
+- Write in FIRST PERSON as the user
+- Match the user's natural voice from their Substack
+- Lead with a strong, unique insight or contrarian take that makes people curious about you
+- Demonstrate clear expertise — show you know what you're talking about
+- Be substantive (3-6 sentences) — meatier comments get more profile clicks
+- End with something that invites engagement (a question, a bold statement, a "hot take")
+- If possible, reference your own experience or results (establishes credibility)
+- NEVER be generic, sycophantic, or corporate
+- No hashtags, minimal emojis
+${post.growthAngle ? `\nSuggested angle for maximum impact: ${post.growthAngle}` : ""}
+- Output ONLY the comment text, nothing else`;
+
+  const userMessage = `Write a growth-optimized comment on this LinkedIn post:
+
+Author: ${post.authorName}
+${post.authorHeadline ? `Author's role: ${post.authorHeadline}` : ""}
+${post.authorFollowers ? `Author's followers: ~${post.authorFollowers}` : ""}
+
+Post content:
+${post.postText}
+
+Current engagement: ${post.likes} likes, ${post.comments} comments, ${post.reposts} reposts
+${post.growthReason ? `Why this is good for growth: ${post.growthReason}` : ""}`;
+
+  try {
+    const response = await fetch(CLAUDE_API_URL, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+        "anthropic-dangerous-direct-browser-access": "true",
+      },
+      body: JSON.stringify({
+        model: "claude-sonnet-4-20250514",
+        max_tokens: 400,
+        system: systemPrompt,
+        messages: [{ role: "user", content: userMessage }],
+      }),
+    });
+
+    if (!response.ok) {
+      const errBody = await response.text();
+      throw new Error(`API error ${response.status}: ${errBody}`);
+    }
+
+    const data = await response.json();
+    const comment = data.content?.[0]?.text || "";
+    return { comment };
+  } catch (error) {
+    console.error("[LVC] Growth comment error:", error);
+    return { error: error.message };
+  }
+}
+
 // ---- Message Handling ----
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
@@ -277,6 +446,26 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (msg.type === "GENERATE_COMMENT") {
         const settings = await getSettings();
         const result = await generateComment(msg.post, settings);
+        sendResponse(result);
+      }
+
+      if (msg.type === "GET_TRENDING") {
+        // Return posts sorted by trending score
+        const trending = [...cachedPosts]
+          .sort((a, b) => (b.trendingScore || 0) - (a.trendingScore || 0))
+          .slice(0, 20);
+        sendResponse({ posts: trending });
+      }
+
+      if (msg.type === "ANALYZE_TRENDING") {
+        const settings = await getSettings();
+        const trending = await analyzeTrendingForGrowth(cachedPosts, settings);
+        sendResponse({ posts: trending });
+      }
+
+      if (msg.type === "GENERATE_GROWTH_COMMENT") {
+        const settings = await getSettings();
+        const result = await generateGrowthComment(msg.post, settings);
         sendResponse(result);
       }
 
